@@ -68,5 +68,10 @@ declare module 'orca' {
       input: { name: SidecarName }
       output: SidecarInfo
     }
+    /** Opens a local sidecar URL inside Orca Desktop's internal browser tab. */
+    'orca.openTab': {
+      input: { url: string }
+      output: { opened: true }
+    }
   }
 }

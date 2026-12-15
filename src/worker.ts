@@ -53,6 +53,21 @@ export function getCliCandidates(): string[] {
   return candidates
 }
 
+export function getOrcaCandidates(): string[] {
+  const isWin = process.platform === 'win32'
+  const candidates = [isWin ? 'orca.exe' : 'orca']
+  if (isWin) {
+    const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+    for (const p of [
+      join(local, 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'),
+      join(local, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+    ]) {
+      if (existsSync(p)) candidates.push(p)
+    }
+  }
+  return candidates
+}
+
 export function getAdbCandidates(): string[] {
   const isWin = process.platform === 'win32'
   const candidates = [isWin ? 'adb.exe' : 'adb']
@@ -505,6 +520,22 @@ export function createWorker(
         throw invalidParams('sidecar.stop requires name "device-hub" or "compose-preview".')
       }
       return sidecars.stop(input.name)
+    })
+
+    _orca.panels.handle('orca.openTab', async (input) => {
+      if (!input || typeof input.url !== 'string' || !/^https?:\/\/(127\.0\.0\.1|localhost):\d+/.test(input.url)) {
+        throw invalidParams('orca.openTab requires a localhost http(s) URL.')
+      }
+      const { output } = await runFirstFound(
+        runner,
+        getOrcaCandidates(),
+        ['tab', 'create', '--url', input.url, '--focus'],
+        { timeoutMs: 8000 }
+      )
+      if (output.notFound || output.exitCode !== 0) {
+        throw invalidParams(output.stderr.trim() || 'Could not open Orca internal browser tab.')
+      }
+      return { opened: true as const }
     })
   }
 }

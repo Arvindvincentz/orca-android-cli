@@ -63,3 +63,21 @@ test('device.screenshot returns base64 dataUrl from adb screencap', async () => 
   assert.equal(res.dataUrl, `data:image/png;base64,${Buffer.from('fakepng').toString('base64')}`)
   await worker.deactivate()
 })
+
+test('orca.openTab calls orca tab create for localhost URLs and rejects remote URLs', async () => {
+  const host = mockHost()
+  let seenArgs: string[] = []
+  const workerModule = {
+    default: createWorker(async (_binary, args) => {
+      seenArgs = args
+      return { exitCode: 0, stdout: '', stderr: '', notFound: false }
+    })
+  }
+  const worker = await mountWorker(workerModule, { host })
+  const res = await worker.request('orca.openTab', { url: 'http://127.0.0.1:59757' })
+  assert.equal(res.opened, true)
+  assert.deepEqual(seenArgs, ['tab', 'create', '--url', 'http://127.0.0.1:59757', '--focus'])
+
+  await assert.rejects(() => worker.request('orca.openTab', { url: 'https://example.com' }))
+  await worker.deactivate()
+})

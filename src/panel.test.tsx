@@ -59,7 +59,8 @@ test('panel starts the Device Hub sidecar silently and offers Open in Browser', 
   const view = await mount(panel, { host })
   assert.ok(view.find({ text: 'Start Device Hub' }))
   await view.press({ text: 'Start Device Hub' })
-  assert.ok(view.find({ text: 'Open in Browser' }))
+  assert.ok(view.find({ text: 'Open in Orca' }))
+  assert.ok(view.find({ text: 'Browser' }))
   assert.ok(view.find({ text: 'Stop' }))
   assert.ok(view.find({ text: /127\.0\.0\.1:53440/ }))
 

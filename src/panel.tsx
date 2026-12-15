@@ -97,6 +97,19 @@ async function stopHub(): Promise<void> {
   }
 }
 
+async function openHubInOrca(url: string): Promise<void> {
+  set(busyLabel, 'Opening in Orca browser...')
+  set(requestError, null)
+  try {
+    await plugin.request('orca.openTab', { url })
+    set(hubMessage, 'Opened Device Hub in Orca internal browser.')
+  } catch (err) {
+    set(requestError, messageOf(err, 'Failed to open in Orca internal browser.'))
+  } finally {
+    set(busyLabel, null)
+  }
+}
+
 // Must run straight from the button press: `shell.openExternal` needs a user gesture.
 async function openHubInBrowser(url: string): Promise<void> {
   set(requestError, null)
@@ -217,11 +230,21 @@ export default function Panel() {
                 <>
                   <Button
                     size="xs"
+                    icon="globe"
+                    disabled={busy !== null}
+                    tooltip="Open the live Device Hub inside Orca's internal browser tab"
+                    onPress={() => openHubInOrca(hub.url as string)}
+                  >
+                    Open in Orca
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
                     icon="open-external"
-                    tooltip="Open the live Device Hub in your default browser"
+                    tooltip="Open in your default external browser"
                     onPress={() => openHubInBrowser(hub.url as string)}
                   >
-                    Open in Browser
+                    Browser
                   </Button>
                   <Button
                     size="xs"
