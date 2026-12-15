@@ -1,0 +1,35 @@
+{
+  "manifestVersion": 2,
+  "id": "orca-android-cli",
+  "name": "Android CLI",
+  "version": "0.1.0",
+  "description": "Quick-action runner and bundled reference guides for the Android CLI (adapted from Android Developer Tools Team).",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Android Developer Tools Team (adapted for Orca)"
+  },
+  "repository": "https://github.com/Arvindvincentz/orca-android-cli",
+  "icon": "assets/logo.png",
+  "engines": {
+    "orca": ">=1.4.247"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "orca-android-cli",
+        "title": "Android CLI",
+        "icon": "terminal",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
