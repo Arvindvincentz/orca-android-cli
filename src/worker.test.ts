@@ -76,7 +76,7 @@ test('orca.openTab calls orca tab create for localhost URLs and rejects remote U
   const worker = await mountWorker(workerModule, { host })
   const res = await worker.request('orca.openTab', { url: 'http://127.0.0.1:59757' })
   assert.equal(res.opened, true)
-  assert.deepEqual(seenArgs, ['tab', 'create', '--url', 'http://127.0.0.1:59757', '--focus'])
+  assert.deepEqual(seenArgs, ['tab', 'create', '--url', 'http://127.0.0.1:59757', '--split', 'right'])
 
   await assert.rejects(() => worker.request('orca.openTab', { url: 'https://example.com' }))
   await worker.deactivate()

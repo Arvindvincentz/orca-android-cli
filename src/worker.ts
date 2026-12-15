@@ -560,7 +560,7 @@ export function createWorker(
       const { output } = await runFirstFound(
         runner,
         getOrcaCandidates(),
-        ['tab', 'create', '--url', input.url, '--focus'],
+        ['tab', 'create', '--url', input.url, '--split', 'right'],
         { timeoutMs: 8000 }
       )
       if (output.notFound || output.exitCode !== 0) {

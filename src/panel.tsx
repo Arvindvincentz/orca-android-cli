@@ -98,15 +98,12 @@ async function stopHub(): Promise<void> {
 }
 
 async function openHubInOrca(url: string): Promise<void> {
-  set(busyLabel, 'Opening in Orca browser...')
   set(requestError, null)
   try {
     await plugin.request('orca.openTab', { url })
-    set(hubMessage, 'Opened Device Hub in Orca internal browser.')
+    set(hubMessage, 'Opened Device Hub in Orca right split.')
   } catch (err) {
     set(requestError, messageOf(err, 'Failed to open in Orca internal browser.'))
-  } finally {
-    set(busyLabel, null)
   }
 }
 
