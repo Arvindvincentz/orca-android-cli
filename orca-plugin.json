@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "android-cli",
   "name": "Android CLI",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Quick-action runner, Device Hub & Compose Preview sidecar launcher, 1-click installer, and bundled reference guides for the Android CLI (adapted from Android Developer Tools Team).",
   "license": "Apache-2.0",
   "author": {

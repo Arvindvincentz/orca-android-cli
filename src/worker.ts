@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CliStatus, CommandResult, DeviceInfo, SidecarInfo, SidecarName } from './protocol'
 
@@ -53,18 +53,49 @@ export function getCliCandidates(): string[] {
   return candidates
 }
 
-export function getOrcaCandidates(): string[] {
-  const isWin = process.platform === 'win32'
-  const candidates = [isWin ? 'orca.exe' : 'orca']
-  if (isWin) {
-    const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
-    for (const p of [
-      join(local, 'Programs', 'Orca', 'resources', 'bin', 'orca.exe'),
-      join(local, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
-    ]) {
-      if (existsSync(p)) candidates.push(p)
-    }
+// Why: the Orca CLI launcher (resources\bin\orca.exe) is a few hundred KB, while the Electron
+// desktop app (Orca.exe in the install root) is >100 MB. Both share the name "orca.exe" on
+// Windows (case-insensitive), so we use size to make sure we never pick the GUI binary.
+const MAX_ORCA_CLI_BYTES = 20 * 1024 * 1024
+
+function isOrcaCliLauncher(path: string): boolean {
+  try {
+    const stat = statSync(path)
+    return stat.isFile() && stat.size < MAX_ORCA_CLI_BYTES
+  } catch {
+    return false
   }
+}
+
+export function getOrcaCandidates(): string[] {
+  if (process.platform !== 'win32') {
+    return ['orca']
+  }
+  // Why: the plugin host's cwd is Orca's install dir, which contains the Electron app Orca.exe.
+  // libuv searches the cwd before PATH, so a bare "orca.exe" resolved to the GUI app and failed
+  // with "[single-instance] Another Orca instance is already running". Prefer absolute paths.
+  const candidates: string[] = []
+  const seen = new Set<string>()
+  const add = (path: string): void => {
+    const key = path.toLowerCase()
+    if (seen.has(key) || !isOrcaCliLauncher(path)) return
+    seen.add(key)
+    candidates.push(path)
+  }
+
+  const local = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+  const roots = [join(local, 'Programs', 'Orca'), join(local, 'Programs', 'orca')]
+  if (process.env.ProgramFiles) roots.push(join(process.env.ProgramFiles, 'Orca'))
+  for (const root of roots) {
+    add(join(root, 'resources', 'bin', 'orca.exe'))
+  }
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    const trimmed = dir.trim().replace(/^"|"$/g, '')
+    if (trimmed) add(join(trimmed, 'orca.exe'))
+  }
+  // Last resort only. Callers must run it from a neutral cwd (see orca.openTab) so the cwd
+  // lookup cannot resolve to the desktop app.
+  candidates.push('orca.exe')
   return candidates
 }
 
