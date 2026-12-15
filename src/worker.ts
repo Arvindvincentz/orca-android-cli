@@ -175,6 +175,29 @@ function findFreePort(): Promise<number> {
   })
 }
 
+function waitForHttpReady(url: string, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  return new Promise((resolve, reject) => {
+    const attempt = async () => {
+      try {
+        const res = await fetch(url)
+        if (res.ok || res.status < 500) {
+          resolve()
+          return
+        }
+      } catch {
+        // Server not listening yet
+      }
+      if (Date.now() >= deadline) {
+        reject(new Error(`Timed out waiting for sidecar at ${url}`))
+        return
+      }
+      setTimeout(attempt, 150)
+    }
+    void attempt()
+  })
+}
+
 export function createDefaultSidecarController(): SidecarController {
   const procs = new Map<SidecarName, { proc: ChildProcess; port: number; error: string | null }>()
 
@@ -220,6 +243,7 @@ export function createDefaultSidecarController(): SidecarController {
         procs.delete(name)
       })
 
+      await waitForHttpReady(`http://127.0.0.1:${port}/`, 12_000)
       return toInfo(name)
     },
     stop: (name) => {
@@ -280,20 +304,16 @@ export async function discoverDevices(
     const detailed = await Promise.all(
       onlineSerials.map(async ({ serial, modelHint }): Promise<DeviceInfo> => {
         const isEmulator = serial.startsWith('emulator-')
-        const propRes = await runner(
-          adbRes.binary,
-          [
-            '-s',
-            serial,
-            'shell',
-            'sh',
-            '-c',
-            'echo "$(getprop ro.product.model)|$(getprop ro.build.version.release)|$(getprop ro.build.version.sdk)|$(getprop ro.product.cpu.abi)"'
-          ],
-          { timeoutMs: 3000 }
-        )
-        const raw = propRes.stdout ?? ''
-        const [model, release, sdk, abi] = raw.trim().split('|')
+        const [modelRes, relRes, sdkRes, abiRes] = await Promise.all([
+          runner(adbRes.binary, ['-s', serial, 'shell', 'getprop', 'ro.product.model'], { timeoutMs: 2500 }),
+          runner(adbRes.binary, ['-s', serial, 'shell', 'getprop', 'ro.build.version.release'], { timeoutMs: 2500 }),
+          runner(adbRes.binary, ['-s', serial, 'shell', 'getprop', 'ro.build.version.sdk'], { timeoutMs: 2500 }),
+          runner(adbRes.binary, ['-s', serial, 'shell', 'getprop', 'ro.product.cpu.abi'], { timeoutMs: 2500 })
+        ])
+        const model = modelRes.stdout.trim()
+        const release = relRes.stdout.trim()
+        const sdk = sdkRes.stdout.trim()
+        const abi = abiRes.stdout.trim()
         const shortAbi = abi ? (abi.startsWith('arm64') ? 'arm64' : abi) : 'unknown'
         return {
           id: serial,

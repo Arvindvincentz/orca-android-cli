@@ -14,12 +14,12 @@ test('cli.status discovers connected physical device and offline AVD', async () 
             notFound: false
           }
         }
-        return {
-          exitCode: 0,
-          stdout: 'BRP NX1|16|36|arm64-v8a\n',
-          stderr: '',
-          notFound: false
-        }
+        const prop = args[args.length - 1]
+        if (prop === 'ro.product.model') return { exitCode: 0, stdout: 'BRP NX1\n', stderr: '', notFound: false }
+        if (prop === 'ro.build.version.release') return { exitCode: 0, stdout: '16\n', stderr: '', notFound: false }
+        if (prop === 'ro.build.version.sdk') return { exitCode: 0, stdout: '36\n', stderr: '', notFound: false }
+        if (prop === 'ro.product.cpu.abi') return { exitCode: 0, stdout: 'arm64-v8a\n', stderr: '', notFound: false }
+        return { exitCode: 0, stdout: '', stderr: '', notFound: false }
       }
       if (args[0] === '--version') {
         return { exitCode: 0, stdout: '1.1.17205650\n', stderr: '', notFound: false }
