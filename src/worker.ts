@@ -565,6 +565,24 @@ function decompressBody(buf: Buffer, encoding: string | undefined): Buffer {
   return buf
 }
 
+// Why: the Device Hub sidecar rejects any request (including the WebSocket upgrade) whose Origin
+// does not match its own loopback address with 403. Browsers send Origin = the proxy's address,
+// so Host, Origin and Referer must be rewritten to the upstream sidecar's address.
+export function rewriteProxyHeader(key: string, value: string, targetPort: number): string {
+  const name = key.toLowerCase()
+  if (name === 'host') return `127.0.0.1:${targetPort}`
+  if (name === 'origin' && value && value !== 'null') return `http://127.0.0.1:${targetPort}`
+  if (name === 'referer' && value) {
+    try {
+      const u = new URL(value)
+      return `http://127.0.0.1:${targetPort}${u.pathname}${u.search}`
+    } catch {
+      return value
+    }
+  }
+  return value
+}
+
 export function createDeviceHubProxy(
   targetPort: number,
   options?: { runner?: CommandRunner; screenshotter?: ScreenshotRunner }
@@ -602,11 +620,14 @@ export function createDeviceHubProxy(
         return
       }
 
-      const headers: IncomingHttpHeaders = {
-        ...req.headers,
-        host: `127.0.0.1:${targetPort}`,
-        'accept-encoding': 'identity'
+      const headers: IncomingHttpHeaders = { ...req.headers, 'accept-encoding': 'identity' }
+      for (const key of Object.keys(headers)) {
+        const raw = headers[key]
+        if (typeof raw === 'string') {
+          headers[key] = rewriteProxyHeader(key, raw, targetPort)
+        }
       }
+      headers.host = `127.0.0.1:${targetPort}`
 
       const proxyReq = httpRequest(
         {
@@ -675,14 +696,18 @@ export function createDeviceHubProxy(
 
     server.on('upgrade', (req, clientSocket: Socket, head) => {
       upgradeSockets.add(clientSocket)
+      // Why: a tunnelled WebSocket must never hit an idle/keep-alive timeout, and small frames
+      // (control messages, input events) must not be delayed by Nagle.
+      clientSocket.setTimeout(0)
+      clientSocket.setNoDelay(true)
+      clientSocket.setKeepAlive(true, 30_000)
       const upstream = netConnect({ host: '127.0.0.1', port: targetPort }, () => {
+        upstream.setNoDelay(true)
         const lines: string[] = [`${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/${req.httpVersion}`]
         for (let i = 0; i < req.rawHeaders.length; i += 2) {
           const key = req.rawHeaders[i]
           const val = req.rawHeaders[i + 1] ?? ''
-          lines.push(
-            key.toLowerCase() === 'host' ? `${key}: 127.0.0.1:${targetPort}` : `${key}: ${val}`
-          )
+          lines.push(`${key}: ${rewriteProxyHeader(key, val, targetPort)}`)
         }
         lines.push('', '')
         upstream.write(lines.join('\r\n'))
@@ -690,6 +715,7 @@ export function createDeviceHubProxy(
         upstream.pipe(clientSocket)
         clientSocket.pipe(upstream)
       })
+      upstream.setTimeout(0)
       upgradeSockets.add(upstream)
 
       const cleanup = () => {

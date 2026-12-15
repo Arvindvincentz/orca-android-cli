@@ -214,12 +214,12 @@ export default function Panel() {
 
       {status?.available && (
         <Stack gap="xs">
-          <Row justify="between" align="center">
-            <Row gap="xs" align="center">
-              <Heading level={3}>Device Hub</Heading>
-              <Badge tone={hub ? 'success' : 'neutral'}>{hub ? 'Running' : 'Stopped'}</Badge>
-            </Row>
-            <Row gap="xs" align="center">
+          <Row gap="xs" align="center" wrap>
+            <Heading level={3}>Device Hub</Heading>
+            <Badge tone={hub ? 'success' : 'neutral'}>{hub ? 'Running' : 'Stopped'}</Badge>
+          </Row>
+          <Stack gap="xs">
+            <Row gap="xs" align="center" wrap>
               {hub?.url ? (
                 <>
                   <Button
@@ -262,7 +262,7 @@ export default function Panel() {
                 </Button>
               )}
             </Row>
-          </Row>
+          </Stack>
           {hub?.url && (
             <Text muted size="xs">
               {`Serving on ${hub.url}`}

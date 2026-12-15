@@ -200,6 +200,53 @@ test('createDeviceHubProxy forwards WebSocket upgrades transparently', { timeout
   }
 })
 
+test('createDeviceHubProxy rewrites Origin so a sidecar that enforces same-origin accepts the WebSocket upgrade', { timeout: 5000 }, async () => {
+  const upstream = createHttpServer()
+  const upstreamSockets = new Set<import('node:net').Socket>()
+  let seenOrigin = ''
+  let seenHost = ''
+  let port = 0
+  upstream.on('upgrade', (req, socket) => {
+    upstreamSockets.add(socket)
+    socket.on('close', () => upstreamSockets.delete(socket))
+    seenOrigin = String(req.headers.origin ?? '')
+    seenHost = String(req.headers.host ?? '')
+    socket.on('error', () => {})
+    if (seenOrigin !== `http://127.0.0.1:${port}`) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+      return
+    }
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+  })
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const addr = upstream.address()
+  assert.ok(addr && typeof addr !== 'string')
+  port = addr.port
+
+  const proxy = await createDeviceHubProxy(addr.port)
+  try {
+    const statusLine = await new Promise<string>((resolve, reject) => {
+      const sock = netConnect({ host: '127.0.0.1', port: proxy.port }, () => {
+        sock.write(
+          `GET /mirror/ws HTTP/1.1\r\nHost: 127.0.0.1:${proxy.port}\r\nOrigin: http://127.0.0.1:${proxy.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`
+        )
+      })
+      sock.on('data', (chunk) => {
+        sock.destroy()
+        resolve(chunk.toString('utf8').split('\r\n')[0])
+      })
+      sock.on('error', reject)
+    })
+    assert.ok(statusLine.includes('101'), `expected 101, got: ${statusLine}`)
+    assert.equal(seenHost, `127.0.0.1:${addr.port}`)
+  } finally {
+    for (const s of upstreamSockets) s.destroy()
+    await proxy.close()
+    upstream.closeAllConnections?.()
+    await new Promise<void>((resolve) => upstream.close(() => resolve()))
+  }
+})
+
 test('createDeviceHubProxy POST /__orca/copy-screenshot handles single-device auto-resolve and multi-device fallback', async () => {
   const upstream = createHttpServer((_req, res) => {
     res.writeHead(200)
