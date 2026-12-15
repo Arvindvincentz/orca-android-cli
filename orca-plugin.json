@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
-  "id": "orca-android-cli",
+  "id": "android-cli",
   "name": "Android CLI",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Quick-action runner and bundled reference guides for the Android CLI (adapted from Android Developer Tools Team).",
   "license": "Apache-2.0",
   "author": {
@@ -19,7 +19,7 @@
   "contributes": {
     "panels": [
       {
-        "id": "orca-android-cli",
+        "id": "android-cli",
         "title": "Android CLI",
         "icon": "terminal",
         "entry": "src/panel.tsx",
