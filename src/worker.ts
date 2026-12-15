@@ -198,6 +198,14 @@ function waitForHttpReady(url: string, timeoutMs = 10_000): Promise<void> {
   })
 }
 
+function killTree(proc: ChildProcess): void {
+  if (process.platform === 'win32' && proc.pid) {
+    execFile('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {})
+    return
+  }
+  proc.kill()
+}
+
 export function createDefaultSidecarController(): SidecarController {
   const procs = new Map<SidecarName, { proc: ChildProcess; port: number; error: string | null }>()
 
@@ -243,13 +251,20 @@ export function createDefaultSidecarController(): SidecarController {
         procs.delete(name)
       })
 
-      await waitForHttpReady(`http://127.0.0.1:${port}/`, 12_000)
+      try {
+        await waitForHttpReady(`http://127.0.0.1:${port}/`, 12_000)
+      } catch (err) {
+        const detail = entry.error
+        killTree(proc)
+        procs.delete(name)
+        throw new Error(detail || (err instanceof Error ? err.message : 'Sidecar failed to start.'))
+      }
       return toInfo(name)
     },
     stop: (name) => {
       const existing = procs.get(name)
       if (existing) {
-        existing.proc.kill()
+        killTree(existing.proc)
         procs.delete(name)
       }
       return toInfo(name)
@@ -421,7 +436,10 @@ export function createWorker(
       const proc = spawn(binary, ['device', 'hub'], {
         detached: true,
         stdio: 'ignore',
-        windowsHide: false
+        windowsHide: true
+      })
+      proc.on('error', () => {
+        // Surfaced by the next cli.status probe; avoid an unhandled 'error' event.
       })
       proc.unref()
       return { launched: true as const, message: 'Launched Android Device Hub window.' }
@@ -457,7 +475,10 @@ export function createWorker(
       const proc = spawn(binary, ['emulator', 'start', input.name.trim()], {
         detached: true,
         stdio: 'ignore',
-        windowsHide: false
+        windowsHide: true
+      })
+      proc.on('error', () => {
+        // Surfaced by the next cli.status probe; avoid an unhandled 'error' event.
       })
       proc.unref()
       return { started: true as const, name: input.name.trim() }
