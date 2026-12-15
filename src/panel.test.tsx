@@ -23,7 +23,19 @@ test('panel shows CLI status, runs quick actions, and switches to Guides tab', a
         version: 'android 1.2.0',
         binary: 'android',
         lastCommand: null,
-        history: []
+        history: [],
+        sidecars: [
+          { name: 'device-hub', title: 'Android Device Hub', running: false, url: null, port: null, error: null },
+          { name: 'compose-preview', title: 'Android Compose Preview', running: false, url: null, port: null, error: null }
+        ]
+      }),
+      'sidecar.start': ({ name }) => ({
+        name,
+        title: name === 'device-hub' ? 'Android Device Hub' : 'Android Compose Preview',
+        running: true,
+        url: 'http://127.0.0.1:43210',
+        port: 43210,
+        error: null
       }),
       'cli.run': ({ args }) => ({
         id: 'run-1',
@@ -45,6 +57,11 @@ test('panel shows CLI status, runs quick actions, and switches to Guides tab', a
 
   await view.press({ text: 'Info' })
   assert.ok(view.find({ text: 'Exit 0' }))
+
+  await view.select({ label: 'Android CLI sections' }, 'sidecars')
+  assert.ok(view.find({ text: 'Android Device Hub' }))
+  await view.press(view.findAll({ text: 'Launch' })[0])
+  assert.ok(view.find({ text: 'Stop' }))
 
   await view.select({ label: 'Android CLI sections' }, 'guides')
   assert.ok(view.find({ text: 'UI Interaction (interact.md)' }))
@@ -69,7 +86,8 @@ test('panel shows install callout when android CLI is missing from PATH', async 
         version: null,
         binary: 'android',
         lastCommand: null,
-        history: []
+        history: [],
+        sidecars: []
       })
     }
   })

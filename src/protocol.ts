@@ -1,4 +1,15 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
+export type SidecarName = 'device-hub' | 'compose-preview'
+
+export type SidecarInfo = {
+  name: SidecarName
+  title: string
+  running: boolean
+  url: string | null
+  port: number | null
+  error: string | null
+}
+
 export type CommandResult = {
   id: string
   command: string
@@ -17,12 +28,15 @@ export type CliStatus = {
   binary: string
   lastCommand: CommandResult | null
   history: CommandResult[]
+  sidecars: SidecarInfo[]
 }
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Checks whether `android` is on PATH and returns persisted run history. */
+    /** Checks whether `android` is available (PATH or standard install path) and returns history & sidecar state. */
     'cli.status': { output: CliStatus }
+    /** Downloads and runs the official Google Android CLI installer for this OS. */
+    'cli.install': { output: CommandResult }
     /** Executes `android <args>` safely in the worker and returns the captured output. */
     'cli.run': {
       input: { commandId?: string; args: string[]; cwd?: string }
@@ -30,6 +44,16 @@ declare module 'orca' {
     }
     /** Clears persisted command history. */
     'cli.clearHistory': { output: { ok: true } }
+    /** Starts `android sidecar run <name>` on a free localhost port and returns its state. */
+    'sidecar.start': {
+      input: { name: SidecarName }
+      output: SidecarInfo
+    }
+    /** Stops a running sidecar process. */
+    'sidecar.stop': {
+      input: { name: SidecarName }
+      output: SidecarInfo
+    }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel after a command finishes. */

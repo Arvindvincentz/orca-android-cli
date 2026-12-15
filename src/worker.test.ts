@@ -13,7 +13,7 @@ test('cli.status reports available when android --version succeeds', async () =>
   const status = await worker.request('cli.status')
   assert.equal(status.available, true)
   assert.equal(status.version, 'android 1.2.0')
-  assert.equal(status.binary, 'android')
+  assert.equal(status.binary, process.platform === 'win32' ? 'android.exe' : 'android')
   assert.deepEqual(status.history, [])
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
@@ -80,5 +80,50 @@ test('cli.run rejects invalid args with invalid_params', async () => {
   }
   const worker = await mountWorker(workerModule, { host })
   await assert.rejects(() => worker.request('cli.run', { args: [] }), /non-empty args/)
+  await worker.deactivate()
+})
+
+test('cli.install and sidecar.start/stop work through worker handlers', async () => {
+  const host = mockHost()
+  const mockSidecars = {
+    list: () => [
+      { name: 'device-hub' as const, title: 'Android Device Hub', running: false, url: null, port: null, error: null },
+      { name: 'compose-preview' as const, title: 'Android Compose Preview', running: false, url: null, port: null, error: null }
+    ],
+    start: async (name: 'device-hub' | 'compose-preview') => ({
+      name,
+      title: 'Android Device Hub',
+      running: true,
+      url: 'http://127.0.0.1:45123',
+      port: 45123,
+      error: null
+    }),
+    stop: (name: 'device-hub' | 'compose-preview') => ({
+      name,
+      title: 'Android Device Hub',
+      running: false,
+      url: null,
+      port: null,
+      error: null
+    })
+  }
+  const workerModule = {
+    default: createWorker(
+      async () => ({ exitCode: 0, stdout: 'android 1.2.0', stderr: '', notFound: false }),
+      mockSidecars,
+      async () => ({ exitCode: 0, stdout: 'Installed android CLI', stderr: '', notFound: false })
+    )
+  }
+  const worker = await mountWorker(workerModule, { host })
+  const installed = await worker.request('cli.install')
+  assert.equal(installed.exitCode, 0)
+  assert.equal(installed.stdout, 'Installed android CLI')
+
+  const started = await worker.request('sidecar.start', { name: 'device-hub' })
+  assert.equal(started.running, true)
+  assert.equal(started.url, 'http://127.0.0.1:45123')
+
+  const stopped = await worker.request('sidecar.stop', { name: 'device-hub' })
+  assert.equal(stopped.running, false)
   await worker.deactivate()
 })
