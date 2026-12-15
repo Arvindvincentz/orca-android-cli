@@ -53,6 +53,42 @@ export function getCliCandidates(): string[] {
   return candidates
 }
 
+export function getAdbCandidates(): string[] {
+  const isWin = process.platform === 'win32'
+  const candidates = [isWin ? 'adb.exe' : 'adb']
+  const sdkAdb = isWin
+    ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Android', 'Sdk', 'platform-tools', 'adb.exe')
+    : process.platform === 'darwin'
+      ? join(homedir(), 'Library', 'Android', 'sdk', 'platform-tools', 'adb')
+      : join(homedir(), 'Android', 'Sdk', 'platform-tools', 'adb')
+  if (existsSync(sdkAdb)) {
+    candidates.push(sdkAdb)
+  }
+  return candidates
+}
+
+async function runFirstFound(
+  runner: CommandRunner,
+  candidates: string[],
+  args: string[],
+  options?: { cwd?: string; timeoutMs?: number }
+): Promise<{ binary: string; output: ExecOutput }> {
+  let lastOutput: ExecOutput = {
+    exitCode: null,
+    stdout: '',
+    stderr: 'Command not found.',
+    notFound: true
+  }
+  for (const candidate of candidates) {
+    const output = await runner(candidate, args, options)
+    if (!output.notFound) {
+      return { binary: candidate, output }
+    }
+    lastOutput = output
+  }
+  return { binary: candidates[0] ?? 'android', output: lastOutput }
+}
+
 export const defaultCommandRunner: CommandRunner = (binary, args, options) =>
   new Promise((resolve) => {
     execFile(
@@ -315,6 +351,57 @@ export function createWorker(
     orca.panels.handle('cli.clearHistory', async () => {
       await orca.storage.delete(HISTORY_KEY)
       return { ok: true }
+    })
+
+    orca.panels.handle('cli.devices', async (): Promise<CommandResult> => {
+      const started = Date.now()
+      const [adbRes, emuRes] = await Promise.all([
+        runFirstFound(runner, getAdbCandidates(), ['devices', '-l'], { timeoutMs: 5000 }),
+        runWithResolvedBinary(runner, ['emulator', 'list'], { timeoutMs: 8000 })
+      ])
+      const durationMs = Math.max(0, Date.now() - started)
+
+      const sections: string[] = []
+      const adbText = adbRes.output.stdout.trim()
+      if (adbText) {
+        sections.push(`Connected Devices (adb):\n${adbText}`)
+      } else if (adbRes.output.notFound) {
+        sections.push('Connected Devices (adb):\n(adb not found — check Android SDK platform-tools)')
+      }
+
+      const emuText = emuRes.output.stdout.trim()
+      sections.push(`Emulators (AVDs):\n${emuText || '(no AVDs created)'}`)
+
+      const result: CommandResult = {
+        id: `${started}-${Math.random().toString(36).slice(2, 8)}`,
+        command: 'adb devices -l && android emulator list',
+        args: ['devices'],
+        exitCode: emuRes.output.exitCode ?? adbRes.output.exitCode ?? 0,
+        stdout: sections.join('\n\n'),
+        stderr: [adbRes.output.stderr.trim(), emuRes.output.stderr.trim()].filter(Boolean).join('\n'),
+        durationMs,
+        notFound: emuRes.output.notFound && adbRes.output.notFound,
+        ranAt: started
+      }
+
+      const history = [result, ...(await readHistory(orca))].slice(0, MAX_HISTORY)
+      await orca.storage.set(HISTORY_KEY, history)
+      orca.panels.post('cli.executed', result)
+      return result
+    })
+
+    orca.panels.handle('device.hub', async () => {
+      const { binary, output: probe } = await runWithResolvedBinary(runner, ['--version'], { timeoutMs: 10_000 })
+      if (probe.notFound || probe.exitCode !== 0) {
+        throw invalidParams('Android CLI is not ready. Install or update it first.')
+      }
+      const proc = spawn(binary, ['device', 'hub'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      })
+      proc.unref()
+      return { launched: true as const, message: 'Launched Android Device Hub window.' }
     })
 
     orca.panels.handle('sidecar.start', async (input): Promise<SidecarInfo> => {

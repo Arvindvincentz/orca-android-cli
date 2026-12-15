@@ -44,6 +44,10 @@ declare module 'orca' {
     }
     /** Clears persisted command history. */
     'cli.clearHistory': { output: { ok: true } }
+    /** Lists both connected physical ADB devices and Android Virtual Devices (emulators). */
+    'cli.devices': { output: CommandResult }
+    /** Launches the real-time `android device hub` desktop window for screen mirroring & control. */
+    'device.hub': { output: { launched: true; message: string } }
     /** Starts `android sidecar run <name>` on a free localhost port and returns its state. */
     'sidecar.start': {
       input: { name: SidecarName }

@@ -122,6 +122,42 @@ async function runCustom(): Promise<void> {
   await runCli(parsed, 'custom')
 }
 
+async function runDevices(): Promise<void> {
+  set(runningCommand, 'adb devices & android emulator list')
+  set(requestError, null)
+  try {
+    const result = await plugin.request('cli.devices')
+    set(lastResult, result)
+  } catch (err) {
+    set(requestError, err instanceof Error ? err.message : 'Failed to list devices.')
+  } finally {
+    set(runningCommand, null)
+  }
+}
+
+async function launchDeviceHub(): Promise<void> {
+  set(runningCommand, 'android device hub')
+  set(requestError, null)
+  try {
+    const res = await plugin.request('device.hub')
+    set(lastResult, {
+      id: `hub-${Date.now()}`,
+      command: 'android device hub',
+      args: ['device', 'hub'],
+      exitCode: 0,
+      stdout: res.message,
+      stderr: '',
+      durationMs: 0,
+      notFound: false,
+      ranAt: Date.now()
+    })
+  } catch (err) {
+    set(requestError, err instanceof Error ? err.message : 'Failed to launch Device Hub.')
+  } finally {
+    set(runningCommand, null)
+  }
+}
+
 async function clearHistory(): Promise<void> {
   await plugin.request('cli.clearHistory')
   set(lastResult, null)
@@ -241,11 +277,30 @@ function RunnerTab() {
 
       <Stack gap="xs">
         <Row justify="between" align="center">
-          <Heading level={3}>Quick Actions</Heading>
+          <Heading level={3}>Devices & Quick Actions</Heading>
           {running && <Spinner label={`Running ${running}`} />}
         </Row>
         <Row gap="xs" wrap>
-          {QUICK_COMMANDS.map((cmd) => (
+          <Button
+            size="xs"
+            icon="play"
+            disabled={running !== null || !status?.available}
+            tooltip="Open the real-time Android Device Hub window for screen mirroring & control."
+            onPress={launchDeviceHub}
+          >
+            Device Hub
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            icon="refresh"
+            disabled={running !== null}
+            tooltip="List connected physical ADB devices and Android Virtual Devices."
+            onPress={runDevices}
+          >
+            Devices & Emulators
+          </Button>
+          {QUICK_COMMANDS.filter((cmd) => cmd.id !== 'emulator').map((cmd) => (
             <Button
               key={cmd.id}
               size="xs"
@@ -264,13 +319,7 @@ function RunnerTab() {
       <Separator />
 
       <Stack gap="xs">
-        <Heading level={3}>Run or Copy Command</Heading>
-        <Input
-          label="Project folder (optional)"
-          placeholder="e.g. C:\Users\mrleo\Projects\MyFirstApp"
-          value={cwd}
-          onChange={(value) => set(projectCwd, value)}
-        />
+        <Heading level={3}>Run Command</Heading>
         <Row gap="xs" align="end">
           <Input
             label="android arguments"
@@ -288,12 +337,6 @@ function RunnerTab() {
             Run
           </Button>
         </Row>
-        <CodeView
-          label="Terminal command"
-          code={`android ${rawArgs.trim() || 'info'}`}
-          language="bash"
-          wrap
-        />
       </Stack>
 
       {result && (
@@ -462,20 +505,6 @@ export default function Panel() {
         </Row>
         <StatusBadge />
       </Row>
-
-      {status && (
-        <KeyValue
-          label="Environment"
-          items={[
-            { label: 'Binary', value: status.binary, code: true },
-            {
-              label: 'Status',
-              value: status.available ? 'Available' : 'Not on PATH',
-              tone: status.available ? 'success' : 'warning'
-            }
-          ]}
-        />
-      )}
 
       <Tabs
         label="Android CLI sections"

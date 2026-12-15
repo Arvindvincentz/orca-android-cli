@@ -127,3 +127,28 @@ test('cli.install and sidecar.start/stop work through worker handlers', async ()
   assert.equal(stopped.running, false)
   await worker.deactivate()
 })
+
+test('cli.devices combines adb physical devices and emulator list', async () => {
+  const host = mockHost()
+  const workerModule = {
+    default: createWorker(async (binary, args) => {
+      if (binary.toLowerCase().includes('adb')) {
+        assert.deepEqual(args, ['devices', '-l'])
+        return {
+          exitCode: 0,
+          stdout: 'List of devices attached\nBRP123\tdevice model:BRP_NX1\n',
+          stderr: '',
+          notFound: false
+        }
+      }
+      assert.deepEqual(args, ['emulator', 'list'])
+      return { exitCode: 0, stdout: '', stderr: '', notFound: false }
+    })
+  }
+  const worker = await mountWorker(workerModule, { host })
+  const res = await worker.request('cli.devices')
+  assert.equal(res.exitCode, 0)
+  assert.ok(res.stdout.includes('BRP_NX1'))
+  assert.ok(res.stdout.includes('(no AVDs created)'))
+  await worker.deactivate()
+})
