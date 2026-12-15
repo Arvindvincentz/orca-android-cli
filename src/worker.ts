@@ -4,10 +4,8 @@ import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { CliStatus, CommandResult, SidecarInfo, SidecarName } from './protocol'
+import type { CliStatus, CommandResult, DeviceInfo, SidecarInfo, SidecarName } from './protocol'
 
-const HISTORY_KEY = 'history'
-const MAX_HISTORY = 10
 const MAX_OUTPUT_CHARS = 32_000
 const DEFAULT_TIMEOUT_MS = 15_000
 const INSTALL_TIMEOUT_MS = 120_000
@@ -29,6 +27,8 @@ export type CommandRunner = (
   args: string[],
   options?: { cwd?: string; timeoutMs?: number }
 ) => Promise<ExecOutput>
+
+export type ScreenshotRunner = (adbBinary: string, deviceId: string) => Promise<Buffer>
 
 export type SidecarController = {
   list: () => SidecarInfo[]
@@ -57,7 +57,13 @@ export function getAdbCandidates(): string[] {
   const isWin = process.platform === 'win32'
   const candidates = [isWin ? 'adb.exe' : 'adb']
   const sdkAdb = isWin
-    ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Android', 'Sdk', 'platform-tools', 'adb.exe')
+    ? join(
+        process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+        'Android',
+        'Sdk',
+        'platform-tools',
+        'adb.exe'
+      )
     : process.platform === 'darwin'
       ? join(homedir(), 'Library', 'Android', 'sdk', 'platform-tools', 'adb')
       : join(homedir(), 'Android', 'Sdk', 'platform-tools', 'adb')
@@ -65,28 +71,6 @@ export function getAdbCandidates(): string[] {
     candidates.push(sdkAdb)
   }
   return candidates
-}
-
-async function runFirstFound(
-  runner: CommandRunner,
-  candidates: string[],
-  args: string[],
-  options?: { cwd?: string; timeoutMs?: number }
-): Promise<{ binary: string; output: ExecOutput }> {
-  let lastOutput: ExecOutput = {
-    exitCode: null,
-    stdout: '',
-    stderr: 'Command not found.',
-    notFound: true
-  }
-  for (const candidate of candidates) {
-    const output = await runner(candidate, args, options)
-    if (!output.notFound) {
-      return { binary: candidate, output }
-    }
-    lastOutput = output
-  }
-  return { binary: candidates[0] ?? 'android', output: lastOutput }
 }
 
 export const defaultCommandRunner: CommandRunner = (binary, args, options) =>
@@ -115,13 +99,14 @@ export const defaultCommandRunner: CommandRunner = (binary, args, options) =>
             exitCode: null,
             stdout: '',
             stderr:
-              'android CLI was not found on PATH or in the default install folder. Click "Install Android CLI" or run the installer.',
+              'android CLI was not found on PATH or in the default install folder. Click "Install Android CLI".',
             notFound: true
           })
           return
         }
 
-        const exitCode = typeof errWithCode.code === 'number' ? errWithCode.code : (errWithCode.status ?? 1)
+        const exitCode =
+          typeof errWithCode.code === 'number' ? errWithCode.code : (errWithCode.status ?? 1)
         resolve({
           exitCode,
           stdout: out,
@@ -132,16 +117,32 @@ export const defaultCommandRunner: CommandRunner = (binary, args, options) =>
     )
   })
 
-async function runWithResolvedBinary(
+export const defaultScreenshotRunner: ScreenshotRunner = (adbBinary, deviceId) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      adbBinary,
+      ['-s', deviceId, 'exec-out', 'screencap', '-p'],
+      { encoding: 'buffer', maxBuffer: 20 * 1024 * 1024, timeout: 10_000, windowsHide: true },
+      (error, stdout) => {
+        if (error) {
+          reject(error)
+          return
+        }
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout))
+      }
+    )
+  })
+
+async function runFirstFound(
   runner: CommandRunner,
+  candidates: string[],
   args: string[],
   options?: { cwd?: string; timeoutMs?: number }
 ): Promise<{ binary: string; output: ExecOutput }> {
-  const candidates = getCliCandidates()
   let lastOutput: ExecOutput = {
     exitCode: null,
     stdout: '',
-    stderr: 'android CLI not found.',
+    stderr: 'Command not found.',
     notFound: true
   }
   for (const candidate of candidates) {
@@ -232,9 +233,12 @@ export function createDefaultSidecarController(): SidecarController {
   }
 }
 
-export async function runOfficialInstaller(runner: CommandRunner = defaultCommandRunner): Promise<ExecOutput> {
+export async function runOfficialInstaller(
+  runner: CommandRunner = defaultCommandRunner
+): Promise<ExecOutput> {
   if (process.platform === 'win32') {
-    const cmd = 'curl -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "%TEMP%\\android-cli-install.cmd" && "%TEMP%\\android-cli-install.cmd"'
+    const cmd =
+      'curl -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "%TEMP%\\android-cli-install.cmd" && "%TEMP%\\android-cli-install.cmd"'
     return runner('cmd.exe', ['/d', '/s', '/c', cmd], { timeoutMs: INSTALL_TIMEOUT_MS })
   }
   const archPath =
@@ -247,21 +251,90 @@ export async function runOfficialInstaller(runner: CommandRunner = defaultComman
   return runner('bash', ['-c', sh], { timeoutMs: INSTALL_TIMEOUT_MS })
 }
 
-function isCommandResult(value: unknown): value is CommandResult {
-  if (!value || typeof value !== 'object') return false
-  const record = value as Record<string, unknown>
-  return (
-    typeof record.id === 'string' &&
-    typeof record.command === 'string' &&
-    Array.isArray(record.args) &&
-    typeof record.ranAt === 'number'
-  )
-}
+export async function discoverDevices(
+  runner: CommandRunner,
+  cliAvailable: boolean
+): Promise<DeviceInfo[]> {
+  const devices: DeviceInfo[] = []
+  const adbRes = await runFirstFound(runner, getAdbCandidates(), ['devices', '-l'], {
+    timeoutMs: 4000
+  })
 
-async function readHistory(orca: OrcaWorkerApi): Promise<CommandResult[]> {
-  const stored = await orca.storage.get(HISTORY_KEY)
-  if (!Array.isArray(stored)) return []
-  return stored.filter(isCommandResult).slice(0, MAX_HISTORY)
+  if (!adbRes.output.notFound && adbRes.output.exitCode === 0) {
+    const lines = adbRes.output.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('List of devices'))
+
+    const onlineSerials: Array<{ serial: string; modelHint: string }> = []
+    for (const line of lines) {
+      const parts = line.split(/\s+/)
+      const serial = parts[0]
+      const state = parts[1]
+      if (!serial || state !== 'device') continue
+      const modelToken = parts.find((p) => p.startsWith('model:'))
+      const modelHint = modelToken ? modelToken.slice(6).replace(/_/g, ' ') : serial
+      onlineSerials.push({ serial, modelHint })
+    }
+
+    const detailed = await Promise.all(
+      onlineSerials.map(async ({ serial, modelHint }): Promise<DeviceInfo> => {
+        const isEmulator = serial.startsWith('emulator-')
+        const propRes = await runner(
+          adbRes.binary,
+          [
+            '-s',
+            serial,
+            'shell',
+            'sh',
+            '-c',
+            'echo "$(getprop ro.product.model)|$(getprop ro.build.version.release)|$(getprop ro.build.version.sdk)|$(getprop ro.product.cpu.abi)"'
+          ],
+          { timeoutMs: 3000 }
+        )
+        const raw = propRes.stdout ?? ''
+        const [model, release, sdk, abi] = raw.trim().split('|')
+        const shortAbi = abi ? (abi.startsWith('arm64') ? 'arm64' : abi) : 'unknown'
+        return {
+          id: serial,
+          name: model || modelHint,
+          androidVersion: release ? `Android ${release}` : 'Android',
+          apiLevel: sdk || '?',
+          abi: shortAbi,
+          kind: isEmulator ? 'Emulator' : 'Physical',
+          online: true
+        }
+      })
+    )
+    devices.push(...detailed)
+  }
+
+  if (cliAvailable) {
+    const emuRes = await runFirstFound(runner, getCliCandidates(), ['emulator', 'list'], {
+      timeoutMs: 5000
+    })
+    if (!emuRes.output.notFound && emuRes.output.exitCode === 0) {
+      const avds = emuRes.output.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('INFO'))
+      for (const avd of avds) {
+        if (!devices.some((d) => d.name === avd || d.id === avd)) {
+          devices.push({
+            id: avd,
+            name: avd,
+            androidVersion: 'AVD',
+            apiLevel: '-',
+            abi: '-',
+            kind: 'Emulator',
+            online: false
+          })
+        }
+      }
+    }
+  }
+
+  return devices
 }
 
 function invalidParams(message: string): Error & { code: string } {
@@ -273,31 +346,36 @@ function invalidParams(message: string): Error & { code: string } {
 export function createWorker(
   runner: CommandRunner = defaultCommandRunner,
   sidecars: SidecarController = createDefaultSidecarController(),
-  installer: () => Promise<ExecOutput> = () => runOfficialInstaller(runner)
+  installer: () => Promise<ExecOutput> = () => runOfficialInstaller(runner),
+  screenshotter: ScreenshotRunner = defaultScreenshotRunner
 ) {
-  return function activate(orca: OrcaWorkerApi): void {
-    orca.panels.handle('cli.status', async (): Promise<CliStatus> => {
-      const [{ binary, output: probe }, history] = await Promise.all([
-        runWithResolvedBinary(runner, ['--version'], { timeoutMs: 5000 }),
-        readHistory(orca)
-      ])
-      const versionLine = probe.stdout.trim().split(/\r?\n/)[0] || null
+  return function activate(_orca: OrcaWorkerApi): void {
+    _orca.panels.handle('cli.status', async (): Promise<CliStatus> => {
+      const { binary, output: probe } = await runFirstFound(
+        runner,
+        getCliCandidates(),
+        ['--version'],
+        { timeoutMs: 8000 }
+      )
+      const available = !probe.notFound && probe.exitCode === 0
+      const versionLine = available ? probe.stdout.trim().split(/\r?\n/)[0] || null : null
+      const devices = await discoverDevices(runner, available)
+
       return {
-        available: !probe.notFound && probe.exitCode === 0,
-        version: !probe.notFound && probe.exitCode === 0 ? versionLine : null,
+        available,
+        version: versionLine,
         binary,
-        lastCommand: history[0] ?? null,
-        history,
+        devices,
         sidecars: sidecars.list()
       }
     })
 
-    orca.panels.handle('cli.install', async (): Promise<CommandResult> => {
+    _orca.panels.handle('cli.install', async (): Promise<CommandResult> => {
       const started = Date.now()
       const execResult = await installer()
       const durationMs = Math.max(0, Date.now() - started)
 
-      const result: CommandResult = {
+      return {
         id: `${started}-${Math.random().toString(36).slice(2, 8)}`,
         command: 'install android cli',
         args: ['install'],
@@ -308,90 +386,15 @@ export function createWorker(
         notFound: execResult.notFound,
         ranAt: started
       }
-
-      const history = [result, ...(await readHistory(orca))].slice(0, MAX_HISTORY)
-      await orca.storage.set(HISTORY_KEY, history)
-      orca.panels.post('cli.executed', result)
-      return result
     })
 
-    orca.panels.handle('cli.run', async (input): Promise<CommandResult> => {
-      if (!input || !Array.isArray(input.args) || input.args.length === 0) {
-        throw invalidParams('cli.run requires a non-empty args array.')
-      }
-      const args = input.args.map((arg) => {
-        if (typeof arg !== 'string' || arg.includes('\0')) {
-          throw invalidParams('All command arguments must be valid strings.')
-        }
-        return arg
-      })
-
-      const started = Date.now()
-      const { output: execResult } = await runWithResolvedBinary(runner, args, { cwd: input.cwd })
-      const durationMs = Math.max(0, Date.now() - started)
-
-      const result: CommandResult = {
-        id: `${started}-${Math.random().toString(36).slice(2, 8)}`,
-        command: `android ${args.join(' ')}`,
-        args,
-        exitCode: execResult.exitCode,
-        stdout: truncateOutput(execResult.stdout),
-        stderr: truncateOutput(execResult.stderr),
-        durationMs,
-        notFound: execResult.notFound,
-        ranAt: started
-      }
-
-      const history = [result, ...(await readHistory(orca))].slice(0, MAX_HISTORY)
-      await orca.storage.set(HISTORY_KEY, history)
-      orca.panels.post('cli.executed', result)
-      return result
-    })
-
-    orca.panels.handle('cli.clearHistory', async () => {
-      await orca.storage.delete(HISTORY_KEY)
-      return { ok: true }
-    })
-
-    orca.panels.handle('cli.devices', async (): Promise<CommandResult> => {
-      const started = Date.now()
-      const [adbRes, emuRes] = await Promise.all([
-        runFirstFound(runner, getAdbCandidates(), ['devices', '-l'], { timeoutMs: 5000 }),
-        runWithResolvedBinary(runner, ['emulator', 'list'], { timeoutMs: 8000 })
-      ])
-      const durationMs = Math.max(0, Date.now() - started)
-
-      const sections: string[] = []
-      const adbText = adbRes.output.stdout.trim()
-      if (adbText) {
-        sections.push(`Connected Devices (adb):\n${adbText}`)
-      } else if (adbRes.output.notFound) {
-        sections.push('Connected Devices (adb):\n(adb not found — check Android SDK platform-tools)')
-      }
-
-      const emuText = emuRes.output.stdout.trim()
-      sections.push(`Emulators (AVDs):\n${emuText || '(no AVDs created)'}`)
-
-      const result: CommandResult = {
-        id: `${started}-${Math.random().toString(36).slice(2, 8)}`,
-        command: 'adb devices -l && android emulator list',
-        args: ['devices'],
-        exitCode: emuRes.output.exitCode ?? adbRes.output.exitCode ?? 0,
-        stdout: sections.join('\n\n'),
-        stderr: [adbRes.output.stderr.trim(), emuRes.output.stderr.trim()].filter(Boolean).join('\n'),
-        durationMs,
-        notFound: emuRes.output.notFound && adbRes.output.notFound,
-        ranAt: started
-      }
-
-      const history = [result, ...(await readHistory(orca))].slice(0, MAX_HISTORY)
-      await orca.storage.set(HISTORY_KEY, history)
-      orca.panels.post('cli.executed', result)
-      return result
-    })
-
-    orca.panels.handle('device.hub', async () => {
-      const { binary, output: probe } = await runWithResolvedBinary(runner, ['--version'], { timeoutMs: 10_000 })
+    _orca.panels.handle('device.hub', async () => {
+      const { binary, output: probe } = await runFirstFound(
+        runner,
+        getCliCandidates(),
+        ['--version'],
+        { timeoutMs: 8000 }
+      )
       if (probe.notFound || probe.exitCode !== 0) {
         throw invalidParams('Android CLI is not ready. Install or update it first.')
       }
@@ -404,18 +407,59 @@ export function createWorker(
       return { launched: true as const, message: 'Launched Android Device Hub window.' }
     })
 
-    orca.panels.handle('sidecar.start', async (input): Promise<SidecarInfo> => {
+    _orca.panels.handle('device.screenshot', async (input) => {
+      if (!input || typeof input.deviceId !== 'string' || !input.deviceId.trim()) {
+        throw invalidParams('device.screenshot requires a deviceId.')
+      }
+      const adbRes = await runFirstFound(runner, getAdbCandidates(), ['version'], {
+        timeoutMs: 3000
+      })
+      if (adbRes.output.notFound) {
+        throw invalidParams('adb not found. Check Android SDK platform-tools.')
+      }
+      const pngBuffer = await screenshotter(adbRes.binary, input.deviceId.trim())
+      return { dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}` }
+    })
+
+    _orca.panels.handle('emulator.start', async (input) => {
+      if (!input || typeof input.name !== 'string' || !input.name.trim()) {
+        throw invalidParams('emulator.start requires an AVD name.')
+      }
+      const { binary, output: probe } = await runFirstFound(
+        runner,
+        getCliCandidates(),
+        ['--version'],
+        { timeoutMs: 8000 }
+      )
+      if (probe.notFound || probe.exitCode !== 0) {
+        throw invalidParams('Android CLI is not ready.')
+      }
+      const proc = spawn(binary, ['emulator', 'start', input.name.trim()], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      })
+      proc.unref()
+      return { started: true as const, name: input.name.trim() }
+    })
+
+    _orca.panels.handle('sidecar.start', async (input): Promise<SidecarInfo> => {
       if (!input || (input.name !== 'device-hub' && input.name !== 'compose-preview')) {
         throw invalidParams('sidecar.start requires name "device-hub" or "compose-preview".')
       }
-      const { binary, output: probe } = await runWithResolvedBinary(runner, ['--version'], { timeoutMs: 5000 })
+      const { binary, output: probe } = await runFirstFound(
+        runner,
+        getCliCandidates(),
+        ['--version'],
+        { timeoutMs: 8000 }
+      )
       if (probe.notFound || probe.exitCode !== 0) {
-        throw invalidParams('Android CLI is not installed yet. Install it first before starting a sidecar.')
+        throw invalidParams('Android CLI is not installed yet. Install it first.')
       }
       return sidecars.start(input.name, binary)
     })
 
-    orca.panels.handle('sidecar.stop', async (input): Promise<SidecarInfo> => {
+    _orca.panels.handle('sidecar.stop', async (input): Promise<SidecarInfo> => {
       if (!input || (input.name !== 'device-hub' && input.name !== 'compose-preview')) {
         throw invalidParams('sidecar.stop requires name "device-hub" or "compose-preview".')
       }

@@ -10,6 +10,16 @@ export type SidecarInfo = {
   error: string | null
 }
 
+export type DeviceInfo = {
+  id: string
+  name: string
+  androidVersion: string
+  apiLevel: string
+  abi: string
+  kind: 'Physical' | 'Emulator'
+  online: boolean
+}
+
 export type CommandResult = {
   id: string
   command: string
@@ -26,28 +36,28 @@ export type CliStatus = {
   available: boolean
   version: string | null
   binary: string
-  lastCommand: CommandResult | null
-  history: CommandResult[]
+  devices: DeviceInfo[]
   sidecars: SidecarInfo[]
 }
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Checks whether `android` is available (PATH or standard install path) and returns history & sidecar state. */
+    /** Checks Android CLI availability and discovers connected physical devices & emulators. */
     'cli.status': { output: CliStatus }
     /** Downloads and runs the official Google Android CLI installer for this OS. */
     'cli.install': { output: CommandResult }
-    /** Executes `android <args>` safely in the worker and returns the captured output. */
-    'cli.run': {
-      input: { commandId?: string; args: string[]; cwd?: string }
-      output: CommandResult
-    }
-    /** Clears persisted command history. */
-    'cli.clearHistory': { output: { ok: true } }
-    /** Lists both connected physical ADB devices and Android Virtual Devices (emulators). */
-    'cli.devices': { output: CommandResult }
     /** Launches the real-time `android device hub` desktop window for screen mirroring & control. */
     'device.hub': { output: { launched: true; message: string } }
+    /** Captures a live PNG screenshot from a connected device via ADB. */
+    'device.screenshot': {
+      input: { deviceId: string }
+      output: { dataUrl: string }
+    }
+    /** Starts an offline AVD emulator via `android emulator start <name>`. */
+    'emulator.start': {
+      input: { name: string }
+      output: { started: true; name: string }
+    }
     /** Starts `android sidecar run <name>` on a free localhost port and returns its state. */
     'sidecar.start': {
       input: { name: SidecarName }
@@ -58,9 +68,5 @@ declare module 'orca' {
       input: { name: SidecarName }
       output: SidecarInfo
     }
-  }
-  interface PluginPanelEvents {
-    /** Posted to every open panel after a command finishes. */
-    'cli.executed': CommandResult
   }
 }
