@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -503,6 +503,59 @@ export function createWorker(
       }
       const pngBuffer = await screenshotter(adbRes.binary, input.deviceId.trim())
       return { dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}` }
+    })
+
+    _orca.panels.handle('device.copyScreenshot', async (input) => {
+      if (!input || typeof input.deviceId !== 'string' || !input.deviceId.trim()) {
+        throw invalidParams('device.copyScreenshot requires a deviceId.')
+      }
+      const adbRes = await runFirstFound(runner, getAdbCandidates(), ['version'], {
+        timeoutMs: 3000
+      })
+      if (adbRes.output.notFound) {
+        throw invalidParams('adb not found. Check Android SDK platform-tools.')
+      }
+      const pngBuffer = await screenshotter(adbRes.binary, input.deviceId.trim())
+      const tempPath = join(tmpdir(), `orca-android-shot-${Date.now()}.png`)
+      writeFileSync(tempPath, pngBuffer)
+      try {
+        if (process.platform === 'win32') {
+          const escaped = tempPath.replace(/'/g, "''")
+          const ps = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $img = [System.Drawing.Image]::FromFile('${escaped}'); [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose()`
+          const res = await runner('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], {
+            timeoutMs: 8000
+          })
+          if (res.notFound || res.exitCode !== 0) {
+            throw invalidParams(res.stderr.trim() || 'Failed to copy screenshot to clipboard.')
+          }
+        } else if (process.platform === 'darwin') {
+          const escaped = tempPath.replace(/"/g, '\\"')
+          const res = await runner(
+            'osascript',
+            ['-e', `set the clipboard to (read (POSIX file "${escaped}") as «class PNGf»)`],
+            { timeoutMs: 8000 }
+          )
+          if (res.notFound || res.exitCode !== 0) {
+            throw invalidParams(res.stderr.trim() || 'Failed to copy screenshot to clipboard.')
+          }
+        } else {
+          const res = await runner(
+            'sh',
+            ['-c', `wl-copy < "${tempPath}" || xclip -selection clipboard -t image/png -i "${tempPath}"`],
+            { timeoutMs: 8000 }
+          )
+          if (res.notFound || res.exitCode !== 0) {
+            throw invalidParams(res.stderr.trim() || 'Failed to copy screenshot to clipboard.')
+          }
+        }
+      } finally {
+        try {
+          unlinkSync(tempPath)
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+      return { copied: true as const, bytes: pngBuffer.length }
     })
 
     _orca.panels.handle('emulator.start', async (input) => {

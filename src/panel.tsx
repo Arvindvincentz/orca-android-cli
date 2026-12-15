@@ -120,16 +120,13 @@ async function openHubInBrowser(url: string): Promise<void> {
   }
 }
 
-async function openMirrorWindow(): Promise<void> {
-  set(busyLabel, 'Opening Device Hub window...')
+async function copyDeviceScreenshot(device: DeviceInfo): Promise<void> {
   set(requestError, null)
   try {
-    const res = await plugin.request('device.hub')
-    set(hubMessage, res.message)
+    await plugin.request('device.copyScreenshot', { deviceId: device.id })
+    set(hubMessage, `Copied ${device.name} screenshot to clipboard.`)
   } catch (err) {
-    set(requestError, messageOf(err, 'Failed to open Device Hub.'))
-  } finally {
-    set(busyLabel, null)
+    set(requestError, messageOf(err, 'Failed to copy device screenshot.'))
   }
 }
 
@@ -308,17 +305,15 @@ export default function Panel() {
             </Row>
             <Row gap="xs">
               {selectedDevice.online ? (
-                status?.available && (
-                  <Button
-                    size="xs"
-                    icon="play"
-                    disabled={busy !== null}
-                    tooltip="Open the native Device Hub mirror window"
-                    onPress={openMirrorWindow}
-                  >
-                    Mirror Device
-                  </Button>
-                )
+                <Button
+                  size="xs"
+                  icon="copy"
+                  disabled={busy !== null}
+                  tooltip="Capture device screen only and copy to clipboard"
+                  onPress={() => copyDeviceScreenshot(selectedDevice)}
+                >
+                  Copy Screenshot
+                </Button>
               ) : (
                 <Button
                   size="xs"

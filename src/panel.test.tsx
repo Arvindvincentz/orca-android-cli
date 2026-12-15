@@ -24,7 +24,7 @@ test('panel displays connected physical device and launches the mirror window', 
   const host = mockHost({
     requests: {
       'cli.status': () => status(),
-      'device.hub': () => ({ launched: true, message: 'Launched Android Device Hub window.' })
+      'device.copyScreenshot': () => ({ copied: true, bytes: 1234 })
     }
   })
 
@@ -33,7 +33,7 @@ test('panel displays connected physical device and launches the mirror window', 
   assert.ok(view.find({ text: 'BRP NX1' }))
   assert.ok(view.find({ text: /Android 16.*arm64.*API 36.*Physical/ }))
 
-  await view.press({ text: 'Mirror Device' })
+  await view.press({ text: 'Copy Screenshot' })
   assert.ok(view.find({ type: 'Callout' }))
 
   assert.deepEqual(view.errors, [])

@@ -81,3 +81,30 @@ test('orca.openTab calls orca tab create for localhost URLs and rejects remote U
   await assert.rejects(() => worker.request('orca.openTab', { url: 'https://example.com' }))
   await worker.deactivate()
 })
+
+test('device.copyScreenshot captures PNG and invokes clipboard command', async () => {
+  const host = mockHost()
+  let ranClipboard = false
+  const workerModule = {
+    default: createWorker(
+      async (binary) => {
+        if (binary.toLowerCase().includes('powershell') || binary === 'osascript' || binary === 'sh') {
+          ranClipboard = true
+        }
+        return { exitCode: 0, stdout: '1.0', stderr: '', notFound: false }
+      },
+      undefined,
+      undefined,
+      async (_adb, deviceId) => {
+        assert.equal(deviceId, 'BRP123')
+        return Buffer.from('fakepng')
+      }
+    )
+  }
+  const worker = await mountWorker(workerModule, { host })
+  const res = await worker.request('device.copyScreenshot', { deviceId: 'BRP123' })
+  assert.equal(res.copied, true)
+  assert.equal(res.bytes, 7)
+  assert.equal(ranClipboard, true)
+  await worker.deactivate()
+})

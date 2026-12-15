@@ -53,6 +53,11 @@ declare module 'orca' {
       input: { deviceId: string }
       output: { dataUrl: string }
     }
+    /** Captures a device-only PNG screenshot via ADB and copies it to the system clipboard. */
+    'device.copyScreenshot': {
+      input: { deviceId: string }
+      output: { copied: true; bytes: number }
+    }
     /** Starts an offline AVD emulator via `android emulator start <name>`. */
     'emulator.start': {
       input: { name: string }
